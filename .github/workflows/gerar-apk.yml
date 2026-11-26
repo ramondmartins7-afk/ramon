@@ -1,0 +1,69 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extrair projeto (do arquivo .zip enviado)
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            ZIP=$(ls *.zip | head -n 1)
+            unzip -q -o "$ZIP"
+            if [ -d GaleriaIA ] && [ ! -f settings.gradle.kts ]; then cp -r GaleriaIA/. . ; fi
+          fi
+          ls -la
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Baixar modelo de IA de detecção de nudez (open_nsfw)
+        run: |
+          mkdir -p app/src/main/assets
+          OUT=app/src/main/assets/nsfw.tflite
+          for URL in \
+            "https://media.githubusercontent.com/media/devzwy/open_nsfw_android/dev/app/src/main/assets/nsfw.tflite" \
+            "https://github.com/devzwy/open_nsfw_android/raw/dev/app/src/main/assets/nsfw.tflite" \
+            "https://download.fr71.com/open/nsfw.tflite"; do
+            rm -f "$OUT"
+            if curl -fsSL --retry 3 -o "$OUT" "$URL" && [ "$(stat -c%s "$OUT")" -gt 1000000 ]; then
+              echo "Modelo baixado de $URL ($(stat -c%s "$OUT") bytes)"; break
+            fi
+          done
+          if [ ! -s "$OUT" ] || [ "$(stat -c%s "$OUT")" -le 1000000 ]; then
+            rm -f "$OUT"
+            echo "::warning::Modelo NSFW não pôde ser baixado; o álbum Nudes ficará desativado."
+          fi
+
+      - name: Compilar APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Preparar arquivo
+        run: cp app/build/outputs/apk/debug/app-debug.apk GaleriaIA.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GaleriaIA-apk
+          path: GaleriaIA.apk
+
+      - name: Publicar para download (aba Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Galeria IA (build ${{ github.run_number }})
+          body: Baixe o GaleriaIA.apk abaixo e instale no Android.
+          files: GaleriaIA.apk
